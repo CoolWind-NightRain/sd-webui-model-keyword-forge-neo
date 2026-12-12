@@ -2,6 +2,7 @@ import modules.scripts as scripts
 import gradio as gr
 import csv
 import os
+import re
 from collections import defaultdict
 
 import modules.shared as shared
@@ -39,6 +40,56 @@ def get_old_model_hash(filename):
             return hash
     except FileNotFoundError:
         return 'NOFILE'
+
+def _resolve_checkpoint_name(name):
+    """把 checkpoints_list 的 title / 文件名 / 裸名统一解析成绝对路径。"""
+    if not name:
+        return None
+    name = str(name).strip()
+    if not name:
+        return None
+    if os.path.isfile(name):
+        return name
+    try:
+        from modules import sd_models
+    except Exception:
+        return None
+    info = sd_models.checkpoints_list.get(name)
+    if info is not None:
+        return info.filename
+    base = re.sub(r"\s*\[[0-9a-fA-F]{6,}\]$", "", name).strip()
+    info = sd_models.checkpoints_list.get(base)
+    if info is not None:
+        return info.filename
+    target = os.path.basename(base)
+    for info in sd_models.checkpoints_list.values():
+        if os.path.basename(info.filename) == target or info.name_for_extra == os.path.splitext(target)[0]:
+            return info.filename
+    return None
+
+
+def get_current_checkpoint_path():
+    """Forge Neo 没有 shared.sd_model.sd_checkpoint_info（未加载时是 FakeInitialModel），
+    依次尝试模型对象属性、forge 加载参数、shared.opts。"""
+    m = getattr(shared, "sd_model", None)
+    for attr in ("sd_checkpoint_info", "ckpt_info", "model_info"):
+        ci = getattr(m, attr, None)
+        fn = getattr(ci, "filename", None)
+        if fn:
+            return fn
+    try:
+        from modules.sd_models import model_data
+        ci = (model_data.forge_loading_parameters or {}).get("checkpoint_info")
+        fn = getattr(ci, "filename", None)
+        if fn:
+            return fn
+    except Exception:
+        pass
+    opt = getattr(shared.opts, "sd_model_checkpoint", "")
+    if isinstance(opt, str):
+        return _resolve_checkpoint_name(opt)
+    return None
+
 
 def find_files(directory, exts):
     for root, dirs, files in os.walk(directory):
@@ -251,8 +302,8 @@ class Script(scripts.Script):
             # return [os.path.basename(x) for x in glob.glob(f'{shared.cmd_opts.lora_dir}/*.safetensors')]
 
         def update_keywords():
-            model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-            model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+            model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+            model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
             kws = get_keyword_for_model(model_hash, model_ckpt)
             mk_choices = ["keyword1, keyword2", "random", "iterate"]
             if kws:
@@ -275,8 +326,8 @@ class Script(scripts.Script):
             return gr.Dropdown.update(choices=lora_keywords)
 
         def check_keyword():
-            model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-            model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+            model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+            model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
             entry = get_keyword_for_model(model_hash, model_ckpt, return_entry=True)
 
             if entry:
@@ -287,8 +338,8 @@ class Script(scripts.Script):
                 return f"filename={model_ckpt}\nhash={model_hash}\nno match"
 
         def delete_keyword():
-            model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-            model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+            model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+            model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
             user_file = f'{scripts_dir}/custom-mappings.txt'
             user_backup_file = f'{scripts_dir}/custom-mappings-backup.txt'
             lines = []
@@ -327,8 +378,8 @@ class Script(scripts.Script):
 
         def add_custom(txt):
             txt = txt.strip()
-            model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-            model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+            model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+            model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
             if len(txt) == 0:
                 return "Fill keyword(trigger word) or keywords separated by | (pipe character)"
             insert_line = f'{model_hash}, {txt}, {model_ckpt}'
@@ -578,8 +629,8 @@ class Script(scripts.Script):
             hash_dict = None
             return
 
-        model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-        model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+        model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+        model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
         # print(f'model_hash = {model_hash}')
 
         def new_prompt(prompt, kw, no_iter=False):
@@ -665,8 +716,8 @@ from fastapi.responses import JSONResponse
 def model_keyword_api(_: gr.Blocks, app: FastAPI):
     @app.get("/model_keyword/get_keywords")
     async def get_keywords():
-        model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-        model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+        model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+        model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
         r = get_keyword_for_model(model_hash, model_ckpt, return_entry=True)
         if r is None:
             return {"keywords": [], "model": model_ckpt, "hash": model_hash, "match_source": "no match"}
@@ -676,8 +727,8 @@ def model_keyword_api(_: gr.Blocks, app: FastAPI):
 
     # @app.get("/model_keyword/get_raw_keywords")
     # async def get_raw_keywords():
-    #     model_ckpt = os.path.basename(shared.sd_model.sd_checkpoint_info.filename)
-    #     model_hash = get_old_model_hash(shared.sd_model.sd_checkpoint_info.filename)
+    #     model_ckpt = os.path.basename((get_current_checkpoint_path() or ""))
+    #     model_hash = get_old_model_hash((get_current_checkpoint_path() or ""))
     #     kw = get_keyword_for_model(model_hash, model_ckpt)
     #     return {"keywords": kw, "model": model_ckpt, "hash": model_hash}
 

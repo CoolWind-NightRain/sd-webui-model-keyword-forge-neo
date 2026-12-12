@@ -1,5 +1,19 @@
-# model-keyword
+# model-keyword (Forge Neo fork)
+
 Automatic1111 WEBUI extension to autofill keyword(trigger words) for custom stable diffusion models and LORA models.
+
+> **This fork: Forge Neo compatibility patch** (origin: https://github.com/mix1009/model-keyword)
+> Upstream crashes on Stable Diffusion WebUI Forge Neo with
+> `'FakeInitialModel' object has no attribute 'sd_checkpoint_info'`, because Neo keeps a
+> placeholder model object (`modules/sd_models.py: FakeInitialModel`) until a checkpoint is
+> actually loaded, and it no longer stores the checkpoint info on `shared.sd_model`.
+> This fork adds `get_current_checkpoint_path()`, which resolves the active checkpoint in this order:
+> `shared.sd_model.sd_checkpoint_info / ckpt_info / model_info` →
+> `modules.sd_models.model_data.forge_loading_parameters["checkpoint_info"].filename` →
+> `shared.opts.sd_model_checkpoint` resolved through `sd_models.checkpoints_list` (title, `name [hash]`, basename).
+> All 14 upstream call sites of `shared.sd_model.sd_checkpoint_info.filename` were replaced with it.
+> Works on both A1111/Forge and Forge Neo. Install URL:
+> `https://github.com/CoolWind-NightRain/sd-webui-model-keyword-forge-neo`
 
 [model-keyword-github.webm](https://user-images.githubusercontent.com/1288793/205525862-a8eaebfe-1860-41d1-bc66-335896b467dd.webm)
 
